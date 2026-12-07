@@ -84,9 +84,12 @@ def load_sample(row: pd.Series, markers: list[str]):
 def run(args: argparse.Namespace) -> None:
     import anndata as ad
     import cupy as cp
-    import rapids_singlecell as rsc
+    import cudf
+    import cugraph
     import scvi
     import torch
+    from cuml.manifold import UMAP
+    from cuml.neighbors import NearestNeighbors
 
     if not torch.cuda.is_available() or cp.cuda.runtime.getDeviceCount() < 1:
         raise RuntimeError("No CUDA GPU visible to PyTorch and CuPy")
@@ -103,6 +106,8 @@ def run(args: argparse.Namespace) -> None:
     data = ad.concat(samples, join="inner", merge="same")
     if data.n_obs <= args.neighbors or data.n_vars != len(markers):
         raise ValueError("Insufficient cells or inconsistent marker panel")
+    host_gib = data.n_obs * data.n_vars * 4 * 3 / 1024**3
+    print(f"Loaded {data.n_obs:,} cells, {data.n_vars} markers; three intensity arrays need about {host_gib:.2f} GiB RAM")
     data.obs_names_make_unique()
     data.layers["raw_value"] = data.X.copy()
     transformed = np.arcsinh(np.asarray(data.X, dtype=np.float32) / args.cofactor)
@@ -124,12 +129,45 @@ def run(args: argparse.Namespace) -> None:
     model.train(max_epochs=args.max_epochs, accelerator="gpu", devices=1,
                 n_epochs_kl_warmup=min(50, args.max_epochs))
     model.save(str(args.output / "CytoVI_model"), save_anndata=False)
-    data.obsm["X_CytoVI"] = cp.asarray(model.get_latent_representation(), dtype=cp.float32)
+    data.obsm["X_CytoVI"] = np.asarray(model.get_latent_representation(), dtype=np.float32)
+    if not np.isfinite(data.obsm["X_CytoVI"]).all():
+        raise RuntimeError("CytoVI returned nonfinite latent values")
+    free_bytes, _ = cp.cuda.runtime.memGetInfo()
+    graph_bytes = data.n_obs * args.neighbors * 64
+    if graph_bytes > 0.7 * free_bytes:
+        raise MemoryError("Estimated GPU graph workspace exceeds 70% of available VRAM")
+    latent_gpu = cp.asarray(data.obsm["X_CytoVI"])
+    embedding = UMAP(
+        n_neighbors=args.neighbors, min_dist=0.5, random_state=42,
+        output_type="cupy"
+    ).fit_transform(latent_gpu)
+    data.obsm["X_umap"] = cp.asnumpy(embedding)
 
-    rsc.pp.neighbors(data, n_neighbors=args.neighbors, use_rep="X_CytoVI", rng=42)
-    rsc.tl.umap(data, min_dist=0.5, rng=42)
-    rsc.tl.leiden(data, resolution=args.resolution, rng=42, key_added="leiden")
-    rsc.get.anndata_to_CPU(data, convert_all=True)
+    search = NearestNeighbors(n_neighbors=args.neighbors + 1, output_type="cupy")
+    search.fit(latent_gpu)
+    distances, indices = search.kneighbors(latent_gpu)
+    self_indices = cp.arange(data.n_obs, dtype=indices.dtype)[:, None]
+    order = cp.argsort(cp.where(indices == self_indices, cp.inf, distances), axis=1)
+    neighbors = cp.take_along_axis(indices, order[:, :args.neighbors], axis=1)
+    distances = cp.take_along_axis(distances, order[:, :args.neighbors], axis=1)
+    source = cp.repeat(cp.arange(data.n_obs, dtype=neighbors.dtype), args.neighbors)
+    destination = neighbors.ravel()
+    edges = cudf.DataFrame({
+        "source": cp.minimum(source, destination),
+        "destination": cp.maximum(source, destination),
+        "weight": (1.0 / (1.0 + distances.ravel())).astype(cp.float32),
+    })
+    edges = edges[edges["source"] != edges["destination"]]
+    edges = edges.groupby(["source", "destination"], as_index=False).mean()
+    graph = cugraph.Graph(directed=False)
+    graph.from_cudf_edgelist(edges, source="source", destination="destination", edge_attr="weight")
+    partitions, modularity = cugraph.leiden(graph, resolution=args.resolution, random_state=42)
+    partitions = partitions.sort_values("vertex")
+    vertices = partitions["vertex"].to_numpy()
+    labels = partitions["partition"].to_numpy()
+    if len(labels) != data.n_obs or not np.array_equal(vertices, np.arange(data.n_obs)):
+        raise RuntimeError("Leiden did not label every cell")
+    data.obs["leiden"] = pd.Categorical(labels.astype(str))
     data.write_h5ad(args.output / "cytometry_gpu.h5ad")
     data.obs[["Sample", "Batch", "Donor", "Condition", "leiden"]].to_csv(
         args.output / "cell_clusters.tsv", sep="\t"
@@ -146,7 +184,9 @@ def run(args: argparse.Namespace) -> None:
         "seed": 42,
         "scvi_tools": scvi.__version__,
         "torch": torch.__version__,
-        "rapids_singlecell": rsc.__version__,
+        "cuml": __import__("cuml").__version__,
+        "cugraph": cugraph.__version__,
+        "leiden_modularity": float(modularity),
     }
     (args.output / "run_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 

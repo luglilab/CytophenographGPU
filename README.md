@@ -3,7 +3,7 @@
 Independent GPU pipeline for single-cell flow cytometry. Input is a manifest of
 compensated, gated CSV or FCS samples with a common antibody panel. It applies
 arcsinh transformation, trains CytoVI for technical batch integration, then
-computes neighbors, UMAP and Leiden clusters with rapids-singlecell. Outputs are
+computes neighbors and UMAP with cuML and Leiden clusters with cuGraph. Outputs are
 a model, an AnnData file, cell labels and a run summary.
 
 This project does not import or modify Cytophenograph7.
@@ -27,14 +27,14 @@ PyTorch and scvi-tools versions must match the node driver. See
 
 ```bash
 conda env create -f environment-cuda12.yml
-conda run -n CytophenographGPU env CMAKE_ARGS='-DCMAKE_CUDA_ARCHITECTURES=70-real' \
-  python -m pip install rapids-singlecell
 conda run -n CytophenographGPU python -m pip install -e .
+conda run -n CytophenographGPU python -c 'import torch, scvi, cupy, cudf, cuml, cugraph; print(torch.cuda.is_available(), hasattr(scvi.external, "CYTOVI"))'
 ```
 
-V100 has compute capability 7.0. Prebuilt `rapids-singlecell-cu12` wheels target
-Turing (7.5) and newer. Build from source for V100, then verify GPU functions
-on a small dataset. The Conda environment alone is not a verified GPU setup.
+V100 has compute capability 7.0. Current prebuilt `rapids-singlecell-cu12`
+wheels target Turing (7.5) and newer, so this project uses cuML and cuGraph
+directly. Verify GPU functions on a small V100 dataset. The Conda environment
+alone is not a verified GPU setup.
 
 ## Run
 
@@ -50,6 +50,11 @@ condition separation in the embedding, marker distributions, and cluster
 stability against an unintegrated analysis. Clusters are observations, not
 cell-type annotations. Cells from the same donor are not independent
 biological replicates.
+
+Leiden uses an undirected union of `k` nearest-neighbor edges in CytoVI latent
+space. Edge weights are `1 / (1 + Euclidean distance)`; reciprocal edges are
+averaged. cuML UMAP builds its own neighborhood graph from the same latent
+space. Clusters need not match Phenograph or Scanpy Leiden results.
 
 CytoVI input uses global marker scaling after arcsinh. Raw compensated
 intensities remain in `layers['raw_value']`, transformed intensities in
