@@ -5,8 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cytophenograph-gpu"
 version = "0.1.0"
-description = "GPU cytometry integration with CytoVI and rapids-singlecell"
+description = "GPU cytometry integration with HarmonyGPU and CytoVI"
 requires-python = ">=3.13"
+dependencies = ["harmony-pytorch==0.1.8"]
 
 [project.scripts]
 cytophenograph-gpu = "cytophenograph_gpu.__main__:main"

@@ -2,9 +2,10 @@
 
 Independent GPU pipeline for single-cell flow cytometry. Input is a manifest of
 compensated, gated CSV or FCS samples with a common antibody panel. It applies
-arcsinh transformation, trains CytoVI for technical batch integration, then
-computes neighbors and UMAP with cuML and Leiden clusters with cuGraph. Outputs are
-a model, an AnnData file, cell labels and a run summary.
+arcsinh transformation, then runs HarmonyGPU and CytoVI as separate batch-correction
+branches by default. Each branch gets its own UMAP, neighbor graph, Leiden clusters,
+AnnData output and run summary under `HarmonyGPU/` and `CytoVI/`. CytoVI branch
+also saves its trained model.
 
 This project does not import or modify Cytophenograph7.
 
@@ -41,20 +42,25 @@ alone is not a verified GPU setup.
 ```bash
 conda run -n CytophenographGPU python -m cytophenograph_gpu \
   --manifest samples.tsv --markers markers.txt --output results/run1 \
-  --cofactor 100 --max-epochs 200 --neighbors 30 --resolution 1.0
+  --cofactor 100 --max-epochs 200 --neighbors 30 --resolution 1.0 \
+  --integration both
 ```
 
 `Batch` must represent technical variation. Do not use condition or donor as
-batch when that would erase the signal of interest. Review batch mixing and
+batch when that would erase the signal of interest. HarmonyGPU computes PCA with
+cuML and corrects PCA coordinates with `harmony-pytorch` on CUDA; its K-means
+initialization runs on CPU. CytoVI learns a separate latent space.
+The two correction methods are alternatives and are not applied sequentially.
+Review batch mixing and
 condition separation in the embedding, marker distributions, and cluster
 stability against an unintegrated analysis. Clusters are observations, not
 cell-type annotations. Cells from the same donor are not independent
 biological replicates.
 
-Leiden uses an undirected union of `k` nearest-neighbor edges in CytoVI latent
-space. Edge weights are `1 / (1 + Euclidean distance)`; reciprocal edges are
-averaged. cuML UMAP builds its own neighborhood graph from the same latent
-space. Clusters need not match Phenograph or Scanpy Leiden results.
+Each branch runs Leiden on an undirected union of `k` nearest-neighbor edges in
+its corrected embedding. Edge weights are `1 / (1 + Euclidean distance)`;
+reciprocal edges are averaged. cuML UMAP builds its own neighborhood graph.
+Clusters need not match Phenograph or Scanpy Leiden results.
 
 CytoVI input uses global marker scaling after arcsinh. Raw compensated
 intensities remain in `layers['raw_value']`, transformed intensities in

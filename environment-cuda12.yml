@@ -14,7 +14,10 @@ dependencies:
   - anndata
   - numpy
   - pandas
+  - openpyxl
   - scipy
   - pytorch-gpu
   - flowio
   - pip
+  - pip:
+      - harmony-pytorch==0.1.8
