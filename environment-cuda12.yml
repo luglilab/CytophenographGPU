@@ -1,0 +1,20 @@
+name: CytophenographGPU
+channels:
+  - rapidsai
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.13
+  - cuda-version=12.9
+  - cuml=26.10
+  - cugraph=26.10
+  - scvi-tools
+  - anndata
+  - numpy
+  - pandas
+  - scipy
+  - pytorch-gpu
+  - flowio
+  - pip
+  - pip:
+      - rapids-singlecell-cu12
