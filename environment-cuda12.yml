@@ -5,7 +5,7 @@ channels:
   - nodefaults
 dependencies:
   - python=3.13
-  - cuda-version=12.9
+  - cuda-version=12.2
   - cuml=26.10
   - cugraph=26.10
   - scvi-tools
@@ -15,6 +15,7 @@ dependencies:
   - scipy
   - pytorch-gpu
   - flowio
+  - cuda-nvcc
+  - cmake
+  - ninja
   - pip
-  - pip:
-      - rapids-singlecell-cu12

@@ -22,13 +22,19 @@ singlet, live-cell and assay quality gates.
 
 Use a new Conda environment named `CytophenographGPU`. GPU runtime, RAPIDS,
 PyTorch and scvi-tools versions must match the node driver. See
-`environment-cuda12.yml` for a CUDA 12 candidate. Verify `nvidia-smi` and
+`environment-cuda12.yml` for V100 with CUDA 12.2. Verify `nvidia-smi` and
 `torch.cuda.is_available()` before training. Do not install into base.
 
 ```bash
 conda env create -f environment-cuda12.yml
+conda run -n CytophenographGPU env CMAKE_ARGS='-DCMAKE_CUDA_ARCHITECTURES=70-real' \
+  python -m pip install rapids-singlecell
 conda run -n CytophenographGPU python -m pip install -e .
 ```
+
+V100 has compute capability 7.0. Prebuilt `rapids-singlecell-cu12` wheels target
+Turing (7.5) and newer. Build from source for V100, then verify GPU functions
+on a small dataset. The Conda environment alone is not a verified GPU setup.
 
 ## Run
 
